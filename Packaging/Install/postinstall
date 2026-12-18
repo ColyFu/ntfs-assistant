@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+[ "$3" = "/" ] || exit 1
+base=/Library/PrivilegedHelperTools/local.ntfs.auto
+plist=/Library/LaunchDaemons/local.ntfs.auto.plist
+[ ! -L "$base" ] && [ ! -L "$plist" ] && [ ! -L "$base/controls" ] || exit 1
+uid=$(/usr/bin/stat -f %u /dev/console)
+[ "$uid" -ge 501 ] || exit 1
+gid=$(/usr/bin/id -g "$uid")
+/usr/sbin/chown root:wheel "$base"
+/bin/chmod 755 "$base"
+# macFUSE is installed separately. Verify the private copy before loading it.
+tmp=$(/usr/bin/mktemp "$base/.fuse.XXXXXX")
+trap '/bin/rm -f "$tmp"' EXIT
+/bin/cat /usr/local/lib/libfuse.2.dylib > "$tmp"
+/usr/bin/codesign --verify --strict -R='anchor apple generic and identifier "libfuse.2" and certificate leaf[subject.OU] = "3T5GSNBU6W"' "$tmp"
+/bin/mv -f "$tmp" "$base/libfuse.2.dylib"
+for file in NTFSService ntfs-3g ntfs-3g.probe libfuse.2.dylib; do
+    [ -f "$base/$file" ] && [ ! -L "$base/$file" ] && [ "$(/usr/bin/stat -f %u "$base/$file")" = 0 ] || exit 1
+    /bin/chmod 755 "$base/$file"
+done
+if [ ! -e "$base/controls" ]; then /bin/mkdir "$base/controls"; fi
+[ -d "$base/controls" ] || exit 1
+/usr/sbin/chown "$uid:$gid" "$base/controls"
+/bin/chmod 700 "$base/controls"
+/usr/bin/install -o root -g wheel -m 644 "$base/local.ntfs.auto.plist" "$plist"
+/bin/launchctl bootstrap system "$plist"
+/bin/sleep 1
+/bin/launchctl print system/local.ntfs.auto >/dev/null

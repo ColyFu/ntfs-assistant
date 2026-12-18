@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+[ "$3" = "/" ] || exit 1
+base=/Library/PrivilegedHelperTools/local.ntfs.auto
+[ ! -L "$base" ] && [ ! -L "$base/controls" ] || exit 1
+if /usr/bin/pgrep -f "^$base/ntfs-3g" >/dev/null; then echo "Eject the NTFS volumes first." >&2; exit 1; fi
+if /bin/launchctl print system/local.ntfs.auto >/dev/null 2>&1; then /bin/launchctl bootout system/local.ntfs.auto; fi
+/bin/rm -f /Library/LaunchDaemons/local.ntfs.auto.plist /var/run/local.ntfs.auto.json
+for file in NTFSService ntfs-3g ntfs-3g.probe libintl.8.dylib libntfs-3g.91.dylib libfuse.2.dylib COPYING COPYING.LIB AUTHORS local.ntfs.auto.plist controls/pause controls/retry; do
+    /bin/rm -f "$base/$file"
+done
+/bin/rmdir "$base/controls" "$base" 2>/dev/null || true
+/usr/sbin/pkgutil --forget local.ntfs.auto.service >/dev/null 2>&1 || true

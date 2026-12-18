@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+[ "$3" = "/" ] && [ "$(/usr/bin/uname -m)" = arm64 ] || exit 1
+[ "$(/usr/bin/sw_vers -productVersion | /usr/bin/cut -d. -f1)" = 26 ] || exit 1
+[ "$(/usr/bin/stat -f %u /dev/console)" -ge 501 ] || exit 1
+base=/Library/PrivilegedHelperTools/local.ntfs.auto
+[ ! -L "$base" ] || exit 1
+if [ -e "$base" ]; then
+    [ -d "$base" ] && [ "$(/usr/bin/stat -f %u "$base")" = 0 ] || exit 1
+    # Do not replace an active driver or stop it mid-mount.
+    if /usr/bin/pgrep -f "^$base/ntfs-3g" >/dev/null; then
+        echo "Eject NTFS volumes before upgrading the service." >&2
+        exit 1
+    fi
+fi
+/usr/bin/codesign --verify --strict -R='anchor apple generic and identifier "libfuse.2" and certificate leaf[subject.OU] = "3T5GSNBU6W"' /usr/local/lib/libfuse.2.dylib
+if /bin/launchctl print system/local.ntfs.auto >/dev/null 2>&1; then
+    /bin/launchctl bootout system/local.ntfs.auto
+fi
