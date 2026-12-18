@@ -41,7 +41,7 @@ def expected():
     if not path.exists():
         return True
     v = tuple(map(int, plistlib.loads(path.read_bytes())["CFBundleVersion"].split(".")))
-    return v <= (5, 5, 0) and (v < (5, 1, 1) or not Path(dylib).exists() or not Path(ext).exists())
+    return v <= (5, 5, 0) and (v < (5, 5, 0) or not Path(dylib).exists() or not Path(ext).exists())
 
 
 check("host", product, expected())
@@ -84,7 +84,9 @@ with tempfile.TemporaryDirectory(dir=Path(".build").resolve()) as tmp:
     for label, ver, has_lib, has_ext, install in [
         ("fresh", None, False, False, True),
         ("old", "4.9.1", True, False, True),
-        ("compatible", "5.1.1", True, True, False),
+        ("affected", "5.1.1", True, True, True),
+        ("before-fix", "5.3.0", True, True, True),
+        ("below-tested", "5.3.1", True, True, True),
         ("bundled", "5.5.0", True, True, False),
         ("missing-lib", "5.3.0", False, True, True),
         ("missing-ext", "5.5.0", True, False, True),

@@ -16,6 +16,16 @@ fi
 # The combined product may run preinstall scripts before the macFUSE payload arrives.
 # Its last step always checks the actual dylib before bootstrapping the daemon.
 if [ ! -f "$(/usr/bin/dirname "$0")/includes-macfuse" ]; then
+# Use the signed, tested macFUSE 5.5.0 library or a newer distribution.
+mfroot=/Library/Filesystems/macfuse.fs/Contents
+mfver=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$mfroot/Info.plist")
+/usr/bin/awk -v v="$mfver" 'BEGIN {if (v !~ /^[0-9]+[.][0-9]+([.][0-9]+)?$/) exit 1; split(v,a,"[.]"); exit !(a[1]+0>5 || (a[1]+0==5 && a[2]+0>=5))}' || exit 1
+[ -d "$mfroot/Extensions/26/macfuse.kext" ] || exit 1
+[ -f "$mfroot/Frameworks/MFMount.framework/Versions/A/MFMount" ] || exit 1
+if [ "$mfver" = '5.5.0' ]; then
+    actual=$(/usr/bin/shasum -a 256 /usr/local/lib/libfuse.2.dylib | /usr/bin/awk '{print $1}')
+    [ "$actual" = '6ffcc5453d9a4e8ac006af2b40d4c7aaf94637b735d581f501c0a780b89b3ad5' ] || { echo "macFUSE 5.5.0 动态库校验失败。请先修复系统组件。" >&2; exit 1; }
+fi
     /usr/bin/codesign --verify --strict -R='anchor apple generic and identifier "libfuse.2" and certificate leaf[subject.OU] = "3T5GSNBU6W"' /usr/local/lib/libfuse.2.dylib
 fi
 if /bin/launchctl print system/local.ntfs.auto >/dev/null 2>&1; then

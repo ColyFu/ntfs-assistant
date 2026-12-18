@@ -6,6 +6,7 @@ var probeCount = 0
 var wrote = false
 var recovered = false
 let v = Mount(node: "/dev/disk701s1", target: "/Volumes/演练 1", fs: "ntfs", ro: true)
+func libraryReady() -> Bool { scenario != "outdated" && !(scenario == "changed" && state == "off") }
 func denied(_ d: String) -> Bool { scenario == "denied" }
 func configuredOwner() -> (uid_t, gid_t)? { (712, 83) }
 func sameMedia() -> Bool { !(scenario == "swapped" && state == "off") }
@@ -25,6 +26,7 @@ func plist(_ args: [String]) -> Info {
     "WritableVolume": false, "FilesystemType": scenario == "exfat" ? "exfat" : "ntfs",
   ]
   if state == "ro" { info["MountPoint"] = v.target }
+  if state == "rw" { info["TotalSize"] = Int64(scenario == "zero" ? 0 : 512) }
   return info
 }
 func run(_ bin: String, _ args: [String]) -> (code: Int32, data: Data) {
@@ -53,7 +55,7 @@ func run(_ bin: String, _ args: [String]) -> (code: Int32, data: Data) {
   return (0, Data())
 }
 for item in [
-  "ok", "denied", "internal", "exfat", "busy", "swapped", "dirty", "sleep", "damaged", "loggedout",
+  "ok", "outdated", "changed", "zero", "denied", "internal", "exfat", "busy", "swapped", "dirty", "sleep", "damaged", "loggedout",
   "paused", "pathTaken", "error", "fallback",
 ] {
   state = "ro"
@@ -62,8 +64,11 @@ for item in [
   wrote = false
   recovered = false
   let status = take(v, 10)
-  precondition(wrote == (item == "ok"))
-  precondition(recovered == ["dirty", "sleep", "damaged", "pathTaken", "error"].contains(item))
+  precondition(wrote == (item == "ok" || item == "zero"))
+  if item == "zero" { precondition(status.contains("容量读取异常")) }
+  if item == "outdated" { precondition(probeCount == 0 && state == "ro") }
+  if item == "ok" { precondition(status == "已启用读写") }
+  precondition(recovered == ["changed", "dirty", "sleep", "damaged", "pathTaken", "error"].contains(item))
   if item == "denied" { precondition(probeCount == 0 && state == "ro") }
   print("PASS", item, status)
 }

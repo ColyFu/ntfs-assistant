@@ -6,7 +6,7 @@ set -eu
 [ "$(/usr/bin/stat -f %u /dev/console)" -ge 501 ] || exit 1
 [ ! -L "/Applications/NTFS 助手.app" ] || exit 1
 if /usr/bin/pgrep -f '^/Library/PrivilegedHelperTools/local\.ntfs\.auto/ntfs-3g' >/dev/null; then
-    echo "请先在访达中安全推出正在由助手挂载的 NTFS 硬盘。" >&2
+    echo "NTFS 驱动仍在使用。请安全推出硬盘。如已卸载仍无响应，请关机后断开硬盘，开机后再安装。" >&2
     exit 1
 fi
 # Never replace a newer macFUSE, even if the installation is incomplete.
@@ -26,7 +26,7 @@ if [ "$recorded" -gt 5005000 ] && [ "$recorded" -ne "$installed" ]; then
     echo "请先用 macFUSE 官方安装器修复更高版本。" >&2
     exit 1
 fi
-if [ "$installed" -ge 5001001 ] &&
+if [ "$installed" -ge 5005000 ] &&
    [ -f "$lib" ] && [ -d /Library/Filesystems/macfuse.fs/Contents/Extensions/26/macfuse.kext ]; then
     /usr/bin/codesign --verify --strict -R='anchor apple generic and identifier "libfuse.2" and certificate leaf[subject.OU] = "3T5GSNBU6W"' "$lib"
 elif [ "$installed" -gt 5005000 ]; then

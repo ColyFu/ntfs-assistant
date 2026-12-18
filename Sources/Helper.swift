@@ -42,6 +42,7 @@ func take(_ m: Mount, _ id: UInt64) -> String {
     current()?.target == m.target, current()?.candidate == true,
     eligible(plist(["info", "-plist", m.dev]), m), same()
   else { return changed }
+  guard libraryReady() else { return "驱动库版本不匹配，保持只读。请安装修正版完整包。" }
   if denied(m.node) { return "访问被拒，仍保持只读" }
   guard same(), run(diskutil, ["unmount", m.dev]).code == 0 else { return busy }
   var created = false
@@ -64,6 +65,7 @@ func take(_ m: Mount, _ id: UInt64) -> String {
   guard same(), freeDevice(), loggedIn(), stamp(controls + "/pause") == nil else {
     return restore("已暂停")
   }
+  guard libraryReady() else { return restore("驱动库已变化") }
   guard !denied(m.node) else { return restore("访问被拒") }
   guard makeTarget(m.target) == 0 else { return restore("挂载位置被占用") }
   created = true
@@ -77,7 +79,11 @@ func take(_ m: Mount, _ id: UInt64) -> String {
   if status == 0 {
     for _ in 0..<30 {
       if let cur = current(), cur.driver, cur.target == m.target {
-        return cur.ro ? "驱动已限制为只读" : "已启用读写"
+        if cur.ro { return "驱动已限制为只读" }
+        let info = plist(["info", "-plist", m.dev])
+        guard same(), current()?.target == m.target else { return changed }
+        guard volumeBytes(info) > 0 else { return "容量读取异常，请停止写入并安全推出" }
+        return "已启用读写"
       }
       usleep(100000)
     }
@@ -107,6 +113,14 @@ func take(_ m: Mount, _ id: UInt64) -> String {
       "/Volumes/../a", "/Volumes/..", "/Volumes/", "/tmp/disk", "/Volumes/E,exec", "/Volumes/E\n",
     ] { precondition(!safe(path)) }
 
+    precondition(volumeBytes(["Size": Int64(5_000_000_000_000), "TotalSize": Int64(0)]) == 0)
+    precondition(volumeBytes(["FreeSpace": Int64(0), "TotalSize": Int64(100)]) == 100)
+    precondition(volumeBytes([:]) == 0)
+    let data = Data([1])
+    precondition(!compatibleLibrary(version: "5.1.1", installed: data, bundled: data))
+    precondition(!compatibleLibrary(version: "5.5.0", installed: data, bundled: data))
+    precondition(!compatibleLibrary(version: "5.6.0", installed: data, bundled: Data([2])))
+    precondition(compatibleLibrary(version: "5.6.0", installed: data, bundled: data))
     print("Policy checks OK")
   }
   @main struct Daemon {
@@ -152,7 +166,7 @@ func take(_ m: Mount, _ id: UInt64) -> String {
               seen[m.node] = id
               // Publish progress while macOS removes the transient read-only mount.
               let progress: Info = [
-                "version": "1.2.0", "paused": false, "results": results, "processing": m.node,
+                "version": "1.2.1", "paused": false, "results": results, "processing": m.node,
               ]
               if let data = try? JSONSerialization.data(withJSONObject: progress) {
                 try? data.write(to: URL(fileURLWithPath: heartbeat), options: .atomic)
@@ -162,7 +176,7 @@ func take(_ m: Mount, _ id: UInt64) -> String {
             }
           }
           let object: Info = [
-            "version": "1.2.0", "results": results, "paused": paused,
+            "version": "1.2.1", "results": results, "paused": paused,
             "pid": ProcessInfo.processInfo.processIdentifier,
           ]
           if let data = try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys),

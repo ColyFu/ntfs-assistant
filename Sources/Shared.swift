@@ -1,6 +1,35 @@
 import Darwin
 import Foundation
 import IOKit
+import CryptoKit
+
+// TotalSize refers to the mounted filesystem. Size may still report the
+// physical partition size after macFUSE loses the user-space connection.
+func volumeBytes(_ info: [String: Any]) -> Int64 {
+  if let total = info["TotalSize"] as? Int64 { return max(0, total) }
+  return 0
+}
+let testedLibrarySHA256 = "6ffcc5453d9a4e8ac006af2b40d4c7aaf94637b735d581f501c0a780b89b3ad5"
+func compatibleLibrary(version: String, installed: Data, bundled: Data) -> Bool {
+  guard version.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil,
+    version.compare("5.5.0", options: .numeric) != .orderedAscending,
+    !installed.isEmpty, installed == bundled else { return false }
+  if version == "5.5.0" {
+    return SHA256.hash(data: bundled).map { String(format: "%02x", $0) }.joined() == testedLibrarySHA256
+  }
+  return true
+}
+#if !SIMULATION
+func libraryReady() -> Bool {
+  let mf = "/Library/Filesystems/macfuse.fs/Contents"
+  guard let v = NSDictionary(contentsOfFile: mf + "/Info.plist")?["CFBundleVersion"] as? String,
+        FileManager.default.fileExists(atPath: mf + "/Frameworks/MFMount.framework/Versions/A/MFMount"),
+        let installed = try? Data(contentsOf: URL(fileURLWithPath: "/usr/local/lib/libfuse.2.dylib")),
+        let bundled = try? Data(contentsOf: URL(fileURLWithPath: home + "/libfuse.2.dylib"))
+  else { return false }
+  return compatibleLibrary(version: v, installed: installed, bundled: bundled)
+}
+#endif
 
 let home = "/Library/PrivilegedHelperTools/local.ntfs.auto"
 let controls = home + "/controls"

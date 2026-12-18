@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>NTFS 助手 1.2.0</title>
+    <title>NTFS 助手 1.2.1</title>
     <options customize="never" require-scripts="true" hostArchitectures="arm64" rootVolumeOnly="true"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <welcome file="Welcome.html" mime-type="text/html"/>
@@ -15,7 +15,7 @@
         function needsFuse() {
             var v = fuseVersion();
             if (v && system.compareVersions(v, '5.5.0') > 0) return false;
-            return !v || system.compareVersions(v, '5.1.1') < 0 ||
+            return !v || system.compareVersions(v, '5.5.0') < 0 ||
                 !system.files.fileExistsAtPath('/usr/local/lib/libfuse.2.dylib') ||
                 !system.files.fileExistsAtPath('/Library/Filesystems/macfuse.fs/Contents/Extensions/26/macfuse.kext');
         }

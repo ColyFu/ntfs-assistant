@@ -11,6 +11,7 @@ struct DiskRow: Identifiable {
   var bytes: Int64
   var free: Int64?
   var capacity: String {
+    guard bytes > 0 else { return "容量读取异常，请停止写入并安全推出" }
     let total = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .decimal)
     guard let free else { return total }
     return "可用 " + ByteCountFormatter.string(fromByteCount: free, countStyle: .decimal) + " / "
@@ -39,7 +40,7 @@ struct DiskRow: Identifiable {
     fuseVersion =
       (NSDictionary(contentsOfFile: fusePath + "/Info.plist")?["CFBundleVersion"] as? String) ?? ""
     fuse =
-      fuseVersion.compare("5.1.1", options: .numeric) != .orderedAscending
+      fuseVersion.compare("5.5.0", options: .numeric) != .orderedAscending
       && fm.fileExists(atPath: fusePath + "/Extensions/26/macfuse.kext")
       && fm.fileExists(atPath: "/usr/local/lib/libfuse.2.dylib")
     installed = fm.fileExists(atPath: home + "/NTFSService")
@@ -68,7 +69,7 @@ struct DiskRow: Identifiable {
     let volumes = mounts().filter { $0.candidate || $0.driver }
     let key = volumes.map { $0.node + $0.target + $0.fs + String($0.ro) }.joined(separator: "|")
     guard !scanning,
-      signature != key || (!volumes.isEmpty && Date().timeIntervalSince(lastScan) > 30)
+      signature != key || (!volumes.isEmpty && Date().timeIntervalSince(lastScan) > 10)
     else { return }
     signature = key
     scanning = true
@@ -83,7 +84,7 @@ struct DiskRow: Identifiable {
           guard d["FilesystemType"] as? String == "ntfs" && d["Internal"] as? Bool == false else {
             return nil
           }
-          let bytes = d["Size"] as? Int64 ?? 0
+          let bytes = volumeBytes(d)
           let free = d["FreeSpace"] as? Int64
           return DiskRow(m: v, bytes: bytes, free: free, media: registryID(v.dev))
         }
@@ -170,7 +171,7 @@ struct DiskRow: Identifiable {
 
 private let privacy = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
 private let loginItems = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
-private let fullInstaller = "https://github.com/ColyFu/ntfs-assistant/releases/tag/v1.2.0"
+private let fullInstaller = "https://github.com/macfuse/macfuse/releases/tag/macfuse-5.5.0"
 private let fuseGuide = "https://github.com/macfuse/macfuse/wiki/Getting-Started"
 private let guideURL = "https://github.com/ColyFu/ntfs-assistant#readme"
 private func visit(_ value: String) {
@@ -204,8 +205,8 @@ struct Setup: View {
         number: 1, done: model.fuse, title: "macFUSE",
         detail: model.fuse
           ? "已检测到 " + model.fuseVersion + "。首次挂载如需批准内核扩展，请按官方指南操作。"
-          : "使用完整版 PKG，一次安装 macFUSE、助手和后台服务。",
-        action: model.fuse ? "官方指南" : "获取完整版"
+          : "需要 macFUSE 5.5.0 或更高版本。升级后重新安装后台服务。",
+        action: model.fuse ? "官方指南" : "获取 macFUSE"
       ) { visit(model.fuse ? fuseGuide : fullInstaller) }
       Divider()
       SetupStep(
@@ -219,7 +220,7 @@ struct Setup: View {
       Divider()
       SetupStep(
         number: 3,
-        done: model.disks.contains(where: { !$0.m.ro && model.results[$0.m.node] == "已启用读写" }),
+        done: model.disks.contains(where: { !$0.m.ro && $0.bytes > 0 && model.results[$0.m.node] == "已启用读写" }),
         title: "仅在访问被拒时检查权限",
         detail: "将定位 NTFSService 并打开系统设置。完全磁盘访问权限覆盖本机受保护文件，仅在信任时开启。返回后会自动重试符合条件的硬盘。",
         action: "检查权限"
@@ -243,13 +244,13 @@ struct VolumeCard: View {
         Image(systemName: "externaldrive.fill").font(.system(size: 23)).foregroundStyle(.secondary)
         Text(row.m.name).font(.system(size: 16, weight: .semibold)).lineLimit(1).truncationMode(
           .middle)
-        Text(row.m.ro ? "只读" : "可读写").font(.caption.bold()).padding(.horizontal, 9).padding(
+        Text(row.bytes <= 0 ? "挂载异常" : (row.m.ro ? "只读" : "可读写")).font(.caption.bold()).padding(.horizontal, 9).padding(
           .vertical, 4
         )
-        .foregroundStyle(row.m.ro ? Color.orange : teal).background(
-          (row.m.ro ? Color.orange : teal).opacity(0.11), in: Capsule())
+        .foregroundStyle((row.bytes <= 0 || row.m.ro) ? Color.orange : teal).background(
+          ((row.bytes <= 0 || row.m.ro) ? Color.orange : teal).opacity(0.11), in: Capsule())
         Spacer()
-        Button("打开") { NSWorkspace.shared.open(URL(fileURLWithPath: row.m.target)) }.help("在访达中打开")
+        Button("打开") { NSWorkspace.shared.open(URL(fileURLWithPath: row.m.target)) }.help("在访达中打开").disabled(row.bytes <= 0)
         Button(action: eject) { Image(systemName: "eject.fill") }.buttonStyle(.borderless)
           .accessibilityLabel("安全推出").help("安全推出这块硬盘")
       }
@@ -296,7 +297,7 @@ struct Panel: View {
     if !model.installed { return "已检测到 macFUSE。安装服务后，插盘无需重复输密码。" }
     if !model.active { return "如未自动启动，请在系统登录项中允许后台运行。" }
     if model.busy { return "挂载期间，硬盘可能暂时从访达中消失。" }
-    return model.paused ? "已挂载的硬盘保持现状。" : "关闭窗口后仍会自动处理新接入的 NTFS 硬盘。"
+    return model.paused ? "开启后会尝试切换所有符合条件的外接 NTFS 盘。" : "关闭窗口后仍会自动处理新接入的 NTFS 硬盘。"
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -305,7 +306,7 @@ struct Panel: View {
           width: 54, height: 54)
         VStack(alignment: .leading, spacing: 3) {
           Text("NTFS 助手").font(.system(size: 22, weight: .semibold))
-          Text("外接硬盘管理  ·  1.2.0").font(.callout).foregroundStyle(.secondary)
+          Text("外接硬盘管理  ·  1.2.1").font(.callout).foregroundStyle(.secondary)
         }
         Spacer()
         Button("安装与权限") { setup = true }
@@ -340,7 +341,7 @@ struct Panel: View {
         }
         Spacer(minLength: 4)
         if !model.fuse {
-          Button("获取完整版") { visit(fullInstaller) }.buttonStyle(.borderedProminent)
+          Button("获取 macFUSE") { visit(fullInstaller) }.buttonStyle(.borderedProminent)
         } else if model.active {
           Toggle("", isOn: Binding(get: { !model.paused }, set: { _ in model.pauseOrResume() }))
             .toggleStyle(.switch).tint(teal).labelsHidden().accessibilityLabel("自动挂载").disabled(

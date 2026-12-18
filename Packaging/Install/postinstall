@@ -11,10 +11,21 @@ gid=$(/usr/bin/id -g "$uid")
 /bin/chmod 755 "$base"
 # Verify the private copy after all payloads are installed and before loading it.
 [ -f /usr/local/lib/libfuse.2.dylib ] || exit 1
+# Use the signed, tested macFUSE 5.5.0 library or a newer distribution.
+mfroot=/Library/Filesystems/macfuse.fs/Contents
+mfver=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$mfroot/Info.plist")
+/usr/bin/awk -v v="$mfver" 'BEGIN {if (v !~ /^[0-9]+[.][0-9]+([.][0-9]+)?$/) exit 1; split(v,a,"[.]"); exit !(a[1]+0>5 || (a[1]+0==5 && a[2]+0>=5))}' || exit 1
+[ -d "$mfroot/Extensions/26/macfuse.kext" ] || exit 1
+[ -f "$mfroot/Frameworks/MFMount.framework/Versions/A/MFMount" ] || exit 1
+if [ "$mfver" = '5.5.0' ]; then
+    actual=$(/usr/bin/shasum -a 256 /usr/local/lib/libfuse.2.dylib | /usr/bin/awk '{print $1}')
+    [ "$actual" = '6ffcc5453d9a4e8ac006af2b40d4c7aaf94637b735d581f501c0a780b89b3ad5' ] || { echo "macFUSE 5.5.0 动态库校验失败。请先修复系统组件。" >&2; exit 1; }
+fi
 tmp=$(/usr/bin/mktemp "$base/.fuse.XXXXXX")
 trap '/bin/rm -f "$tmp"' EXIT
 /bin/cat /usr/local/lib/libfuse.2.dylib > "$tmp"
 /usr/bin/codesign --verify --strict -R='anchor apple generic and identifier "libfuse.2" and certificate leaf[subject.OU] = "3T5GSNBU6W"' "$tmp"
+/usr/bin/cmp -s "$tmp" /usr/local/lib/libfuse.2.dylib || exit 1
 /bin/mv -f "$tmp" "$base/libfuse.2.dylib"
 for file in NTFSService ntfs-3g ntfs-3g.probe libfuse.2.dylib; do
     [ -f "$base/$file" ] && [ ! -L "$base/$file" ] && [ "$(/usr/bin/stat -f %u "$base/$file")" = 0 ] || exit 1
@@ -24,6 +35,13 @@ if [ ! -e "$base/controls" ]; then /bin/mkdir "$base/controls"; fi
 [ -d "$base/controls" ] || exit 1
 /usr/sbin/chown "$uid:$gid" "$base/controls"
 /bin/chmod 700 "$base/controls"
+# Start paused after each install. Use the account owning controls, never
+# follow a user-provided link as root. The user opts in from the app.
+[ ! -L "$base/controls/pause" ] || exit 1
+if [ ! -e "$base/controls/pause" ]; then
+    /usr/bin/sudo -n -u "#$uid" -- /usr/bin/touch "$base/controls/pause"
+fi
+[ -f "$base/controls/pause" ] && [ ! -L "$base/controls/pause" ] || exit 1
 /usr/bin/install -o root -g wheel -m 644 "$base/local.ntfs.auto.plist" "$plist"
 /bin/launchctl bootstrap system "$plist"
 /bin/sleep 1
