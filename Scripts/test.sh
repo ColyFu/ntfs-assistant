@@ -6,8 +6,10 @@ swiftc -module-cache-path .build/cache Sources/Shared.swift Sources/Helper.swift
 .build/NTFSService-test --check
 swiftc -module-cache-path .build/cache -D SIMULATION Sources/Shared.swift Sources/Helper.swift Tests/main.swift -o .build/simulation
 .build/simulation
-for f in Packaging/Install/* Packaging/Remove/*; do /bin/sh -n "$f"; done
+for f in Packaging/Install/* Packaging/Remove/* Packaging/Product/Check/*; do /bin/sh -n "$f"; done
+for f in Scripts/*.sh; do /bin/bash -n "$f"; done
 plutil -lint Packaging/*.plist
+/usr/bin/xmllint --noout Packaging/Product/Distribution.xml
 if [[ ${1:-} == --image ]]; then
     test -x .build/driver/ntfs-3g
     tmp=$(mktemp -d "$PWD"/.build/check.XXXXXX)

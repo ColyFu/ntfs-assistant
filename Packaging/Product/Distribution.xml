@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>NTFS 助手 1.2.0</title>
+    <options customize="never" require-scripts="true" hostArchitectures="arm64" rootVolumeOnly="true"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <welcome file="Welcome.html" mime-type="text/html"/>
+    <license file="License.rtf"/>
+    <conclusion file="Conclusion.html" mime-type="text/html"/>
+    <installation-check script="checkMac()"/>
+    <script><![CDATA[
+        function fuseVersion() {
+            var info = system.files.plistAtPath('/Library/Filesystems/macfuse.fs/Contents/Info.plist');
+            return info && info.CFBundleVersion ? String(info.CFBundleVersion) : '';
+        }
+        function needsFuse() {
+            var v = fuseVersion();
+            if (v && system.compareVersions(v, '5.5.0') > 0) return false;
+            return !v || system.compareVersions(v, '5.1.1') < 0 ||
+                !system.files.fileExistsAtPath('/usr/local/lib/libfuse.2.dylib') ||
+                !system.files.fileExistsAtPath('/Library/Filesystems/macfuse.fs/Contents/Extensions/26/macfuse.kext');
+        }
+        function fail(message) {
+            my.result.type = 'Fatal';
+            my.result.message = message;
+            return false;
+        }
+        function checkMac() {
+            if (system.version.ProductVersion.split('.')[0] != '26')
+                return fail('此版本适用于搭载 Apple 芯片且运行 macOS 26 的 Mac。');
+            var v = fuseVersion();
+            if (v && system.compareVersions(v, '5.5.0') > 0 &&
+                !system.files.fileExistsAtPath('/usr/local/lib/libfuse.2.dylib'))
+                return fail('请先用 macFUSE 官方安装器修复已安装的更高版本。助手不会将其降级。');
+            return true;
+        }
+    ]]></script>
+    <choices-outline>
+        <line choice="check"/>
+        <line choice="core"/>
+        <line choice="pane"/>
+        <line choice="assistant"/>
+        <line choice="service"/>
+    </choices-outline>
+    <choice id="check" title="安装前检查" start_enabled="false">
+        <pkg-ref id="local.ntfs.assistant.check"/>
+    </choice>
+    <choice id="core" title="macFUSE 5.5.0" start_enabled="false" start_selected="needsFuse()">
+        <pkg-ref id="io.macfuse.installer.components.core"/>
+    </choice>
+    <choice id="pane" title="macFUSE 设置面板" start_enabled="false" start_selected="needsFuse()">
+        <pkg-ref id="io.macfuse.installer.components.preferencepane"/>
+    </choice>
+    <choice id="assistant" title="NTFS 助手" start_enabled="false">
+        <pkg-ref id="local.ntfs.assistant.app"/>
+    </choice>
+    <choice id="service" title="自动挂载服务与 NTFS-3G" start_enabled="false">
+        <pkg-ref id="local.ntfs.auto.service"/>
+    </choice>
+    <pkg-ref id="local.ntfs.assistant.check">#Check.pkg</pkg-ref>
+    <pkg-ref id="io.macfuse.installer.components.core">#Core.pkg</pkg-ref>
+    <pkg-ref id="io.macfuse.installer.components.preferencepane">#PreferencePane.pkg</pkg-ref>
+    <pkg-ref id="local.ntfs.assistant.app">#Assistant.pkg</pkg-ref>
+    <pkg-ref id="local.ntfs.assistant.app">
+        <must-close><app id="local.ntfs.assistant"/></must-close>
+    </pkg-ref>
+    <pkg-ref id="local.ntfs.auto.service">#Service.pkg</pkg-ref>
+</installer-gui-script>

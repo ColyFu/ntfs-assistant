@@ -152,7 +152,7 @@ func take(_ m: Mount, _ id: UInt64) -> String {
               seen[m.node] = id
               // Publish progress while macOS removes the transient read-only mount.
               let progress: Info = [
-                "version": "1.1.0", "paused": false, "results": results, "processing": m.node,
+                "version": "1.2.0", "paused": false, "results": results, "processing": m.node,
               ]
               if let data = try? JSONSerialization.data(withJSONObject: progress) {
                 try? data.write(to: URL(fileURLWithPath: heartbeat), options: .atomic)
@@ -162,7 +162,7 @@ func take(_ m: Mount, _ id: UInt64) -> String {
             }
           }
           let object: Info = [
-            "version": "1.1.0", "results": results, "paused": paused,
+            "version": "1.2.0", "results": results, "paused": paused,
             "pid": ProcessInfo.processInfo.processIdentifier,
           ]
           if let data = try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys),

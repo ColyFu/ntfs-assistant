@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=26.0
 mkdir -p .build/cache dist
 [[ -f .build/driver/ntfs-3g ]] || ./Scripts/build-driver.sh
+version=$(plutil -extract CFBundleShortVersionString raw -o - Packaging/Info.plist)
 stage=$(mktemp -d "$PWD"/.build/package.XXXXXX)
 svc=$stage/service
 app="$stage/disk/NTFS 助手.app"
@@ -19,8 +20,8 @@ cp .build/driver/{ntfs-3g,ntfs-3g.probe,AUTHORS,COPYING,COPYING.LIB} Packaging/l
 cp Packaging/Info.plist "$app/Contents/"
 cp NOTICE.md LICENSE "$res/"
 cp .build/driver/{AUTHORS,COPYING,COPYING.LIB} "$res/"
-pkgbuild --root "$svc" --install-location /Library/PrivilegedHelperTools/local.ntfs.auto --identifier local.ntfs.auto.service --version 1.1.0 --ownership recommended --scripts Packaging/Install "$res/NTFS 自动挂载服务.pkg"
-pkgbuild --nopayload --identifier local.ntfs.auto.remove --version 1.1.0 --scripts Packaging/Remove "$res/卸载自动挂载服务.pkg"
+pkgbuild --root "$svc" --install-location /Library/PrivilegedHelperTools/local.ntfs.auto --identifier local.ntfs.auto.service --version "$version" --ownership recommended --scripts Packaging/Install "$res/NTFS 自动挂载服务.pkg"
+pkgbuild --nopayload --identifier local.ntfs.auto.remove --version "$version" --scripts Packaging/Remove "$res/卸载自动挂载服务.pkg"
 {
     echo 'let digests = ['
     for file in "$res"/*.pkg; do
@@ -41,8 +42,13 @@ done
 ln -s /Applications "$stage/disk/Applications"
 cp NOTICE.md LICENSE "$stage/disk/"
 if [[ -f QUICKSTART.txt ]]; then cp QUICKSTART.txt "$stage/disk/使用说明.txt"; fi
-hdiutil create -ov -format UDZO -fs HFS+ -volname 'NTFS 助手 1.1.0' -srcfolder "$stage/disk" dist/NTFS-Assistant-1.1.0-arm64.dmg
-hdiutil verify dist/NTFS-Assistant-1.1.0-arm64.dmg
+hdiutil create -ov -format UDZO -fs HFS+ -volname "NTFS 助手 $version" -srcfolder "$stage/disk" dist/NTFS-Assistant-$version-arm64.dmg
+hdiutil verify dist/NTFS-Assistant-$version-arm64.dmg
 cp .build/ntfs-3g-2026.9.28.tar.gz dist/
-(cd dist; shasum -a 256 NTFS-Assistant-1.1.0-arm64.dmg ntfs-3g-2026.9.28.tar.gz > SHA256SUMS)
+files=(NTFS-Assistant-$version-arm64.dmg ntfs-3g-2026.9.28.tar.gz)
+if [[ ${1:-} != --lite ]]; then
+    ./Scripts/combine.sh "$stage" "$version"
+    files+=(NTFS-Assistant-$version-arm64.pkg macFUSE-5.5.0-open-components.tar.gz)
+fi
+(cd dist; shasum -a 256 "${files[@]}" > SHA256SUMS)
 echo "$stage" > .build/latest

@@ -29,12 +29,18 @@ struct DiskRow: Identifiable {
   @Published var serviceVersion = ""
   @Published var fuse = false
   @Published var message = ""
+  @Published var fuseVersion = ""
+  private var requestedRetry: (media: Set<UInt64>, date: Date)?
   private var signature = ""
   private var lastScan = Date.distantPast
   private var requestAt = Date.distantPast
   func refresh() {
+    let fusePath = "/Library/Filesystems/macfuse.fs/Contents"
+    fuseVersion =
+      (NSDictionary(contentsOfFile: fusePath + "/Info.plist")?["CFBundleVersion"] as? String) ?? ""
     fuse =
-      fm.fileExists(atPath: "/Library/Filesystems/macfuse.fs/Contents/Info.plist")
+      fuseVersion.compare("5.1.1", options: .numeric) != .orderedAscending
+      && fm.fileExists(atPath: fusePath + "/Extensions/26/macfuse.kext")
       && fm.fileExists(atPath: "/usr/local/lib/libfuse.2.dylib")
     installed = fm.fileExists(atPath: home + "/NTFSService")
     paused = stamp(controls + "/pause") != nil
@@ -125,6 +131,33 @@ struct DiskRow: Identifiable {
       refresh()
     } catch { say("未能切换，请检查后台服务。") }
   }
+  func showService() {
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: home + "/NTFSService")])
+  }
+  func checkPermission() {
+    guard installed else { return }
+    let readOnly = disks.filter { $0.m.ro }
+    requestedRetry = nil
+    if active && !busy && !paused && !readOnly.isEmpty
+      && readOnly.allSatisfy({ $0.media != nil && results[$0.m.node]?.contains("访问被拒") == true })
+    {
+      requestedRetry = (Set(readOnly.compactMap { $0.media }), Date())
+    }
+    showService()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { visit(privacy) }
+  }
+  func returnedToApp() {
+    refresh()
+    guard let pending = requestedRetry else { return }
+    requestedRetry = nil
+    let current = mounts().filter { $0.candidate }
+    let ids = Set(current.compactMap { registryID($0.dev) })
+    guard Date().timeIntervalSince(pending.date) < 600, active, !busy, !paused,
+      current.count == ids.count, ids == pending.media,
+      current.allSatisfy({ results[$0.node]?.contains("访问被拒") == true })
+    else { return }
+    retry()
+  }
   func retry() {
     do {
       try Data().write(to: URL(fileURLWithPath: controls + "/retry"), options: .atomic)
@@ -137,6 +170,8 @@ struct DiskRow: Identifiable {
 
 private let privacy = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
 private let loginItems = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"
+private let fullInstaller = "https://github.com/ColyFu/ntfs-assistant/releases/tag/v1.2.0"
+private let fuseGuide = "https://github.com/macfuse/macfuse/wiki/Getting-Started"
 private let guideURL = "https://github.com/ColyFu/ntfs-assistant#readme"
 private func visit(_ value: String) {
   if let url = URL(string: value) { NSWorkspace.shared.open(url) }
@@ -167,13 +202,11 @@ struct Setup: View {
       Text("安装与权限").font(.title2.bold())
       SetupStep(
         number: 1, done: model.fuse, title: "macFUSE",
-        detail: model.fuse ? "已检测到组件。如有系统提示，请按官方说明启用扩展。" : "先安装 macFUSE 5 并按官方说明启用内核扩展。",
-        action: model.fuse ? "官方说明" : "下载 macFUSE"
-      ) {
-        visit(
-          model.fuse
-            ? "https://github.com/macfuse/macfuse/wiki/Getting-Started" : "https://macfuse.io/")
-      }
+        detail: model.fuse
+          ? "已检测到 " + model.fuseVersion + "。首次挂载如需批准内核扩展，请按官方指南操作。"
+          : "使用完整版 PKG，一次安装 macFUSE、助手和后台服务。",
+        action: model.fuse ? "官方指南" : "获取完整版"
+      ) { visit(model.fuse ? fuseGuide : fullInstaller) }
       Divider()
       SetupStep(
         number: 2, done: model.active, title: "后台服务",
@@ -187,10 +220,10 @@ struct Setup: View {
       SetupStep(
         number: 3,
         done: model.disks.contains(where: { !$0.m.ro && model.results[$0.m.node] == "已启用读写" }),
-        title: "允许 NTFSService 访问磁盘",
-        detail: "如系统拒绝访问，请核对「完全磁盘访问权限」中的 NTFSService。此权限涵盖本机受保护文件，仅在信任时开启。授权后点击「重试」。",
+        title: "仅在访问被拒时检查权限",
+        detail: "将定位 NTFSService 并打开系统设置。完全磁盘访问权限覆盖本机受保护文件，仅在信任时开启。返回后会自动重试符合条件的硬盘。",
         action: "检查权限"
-      ) { visit(privacy) }.disabled(!model.installed)
+      ) { model.checkPermission() }.disabled(!model.installed)
       Divider()
       HStack {
         Button("查看安装指南") { visit(guideURL) }.buttonStyle(.link)
@@ -233,7 +266,12 @@ struct VolumeCard: View {
           Text(why).font(.callout).foregroundStyle(.secondary).fixedSize(
             horizontal: false, vertical: true)
           Spacer()
-          if why.contains("访问被拒") { Button("检查权限") { visit(privacy) }.buttonStyle(.link) }
+          if why.contains("访问被拒") {
+            Button("检查权限") { model.checkPermission() }.buttonStyle(.link)
+              .help("定位 NTFSService 并打开系统设置，返回后自动重试符合条件的硬盘")
+          } else if why.contains("驱动未能") {
+            Button("扩展指南") { visit(fuseGuide) }.buttonStyle(.link)
+          }
         }
       }
     }.padding(16).background(.background, in: RoundedRectangle(cornerRadius: 14))
@@ -247,14 +285,14 @@ struct Panel: View {
   @State private var confirm: DiskRow?
   let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
   var heading: String {
-    if !model.fuse { return "先安装 macFUSE" }
+    if !model.fuse { return "需要安装或修复 macFUSE" }
     if !model.installed { return "启用自动读写" }
     if !model.active { return "等待后台服务启动" }
     if model.busy { return "正在挂载，请勿拔盘" }
     return model.paused ? "自动挂载已暂停" : "自动挂载已开启"
   }
   var note: String {
-    if !model.fuse { return "本应用需要 macFUSE 5 和已获批准的内核扩展。" }
+    if !model.fuse { return "完整版 PKG 已包含 macFUSE、助手和后台服务。" }
     if !model.installed { return "已检测到 macFUSE。安装服务后，插盘无需重复输密码。" }
     if !model.active { return "如未自动启动，请在系统登录项中允许后台运行。" }
     if model.busy { return "挂载期间，硬盘可能暂时从访达中消失。" }
@@ -267,7 +305,7 @@ struct Panel: View {
           width: 54, height: 54)
         VStack(alignment: .leading, spacing: 3) {
           Text("NTFS 助手").font(.system(size: 22, weight: .semibold))
-          Text("外接硬盘管理  ·  1.1.0").font(.callout).foregroundStyle(.secondary)
+          Text("外接硬盘管理  ·  1.2.0").font(.callout).foregroundStyle(.secondary)
         }
         Spacer()
         Button("安装与权限") { setup = true }
@@ -276,9 +314,7 @@ struct Panel: View {
           if model.installed {
             Divider()
             Button("在访达中显示后台程序") {
-              NSWorkspace.shared.activateFileViewerSelecting([
-                URL(fileURLWithPath: home + "/NTFSService")
-              ])
+              model.showService()
             }
             Button("重新安装服务…") { model.openPackage(installName) }.disabled(!model.fuse)
             Button("卸载后台服务…", role: .destructive) { remove = true }
@@ -304,7 +340,7 @@ struct Panel: View {
         }
         Spacer(minLength: 4)
         if !model.fuse {
-          Button("开始设置") { setup = true }.buttonStyle(.borderedProminent)
+          Button("获取完整版") { visit(fullInstaller) }.buttonStyle(.borderedProminent)
         } else if model.active {
           Toggle("", isOn: Binding(get: { !model.paused }, set: { _ in model.pauseOrResume() }))
             .toggleStyle(.switch).tint(teal).labelsHidden().accessibilityLabel("自动挂载").disabled(
@@ -345,6 +381,11 @@ struct Panel: View {
     }.padding(.horizontal, 24).padding(.vertical, 22).frame(width: 568)
       .onAppear { model.refresh() }
       .onReceive(timer) { _ in model.refresh() }
+      .onReceive(
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+      ) { _ in
+        model.returnedToApp()
+      }
       .sheet(isPresented: $setup) { Setup(model: model) }
       .alert("卸载自动挂载服务？", isPresented: $remove) {
         Button("取消", role: .cancel) {}

@@ -11,17 +11,24 @@ brew install autoconf automake libtool libgcrypt pkgconf
 ./Scripts/build-driver.sh
 ./Scripts/test.sh
 ./Scripts/package.sh
+python3 Tests/Installer.py
 cd dist
 shasum -a 256 -c SHA256SUMS
 ```
 
-构建脚本从 Tuxera 下载指定版本的源码，按固定 SHA-256 校验。离线构建可将 Release 附带的 `ntfs-3g-2026.9.28.tar.gz` 原样放入 `.build/`。安装包的生成时间和本地签名可能不同，不承诺逐字节重现 GitHub 发布文件。常规构建只生成应用与安装器，不安装后台服务。
+构建脚本从 Tuxera 下载固定版本源码并校验 SHA-256。常规构建生成完整 PKG、轻量 DMG、上游源码归档和 SHA256SUMS。日期和临时签名可能不同，构建产物未必逐字节相同。构建不会安装服务，也不会替换本机驱动。
+
+- 仅需轻量 DMG 时执行 `./Scripts/package.sh --lite`，跳过 macFUSE 归档下载与组合安装器测试。请先阅读[第三方组件许可](../NOTICE.md)。
+- 完整包从 [macFUSE 5.5.0](https://github.com/macfuse/macfuse/releases/tag/macfuse-5.5.0) 取原始镜像。脚本检查镜像和原始 PKG 的固定 SHA-256、Developer ID Installer 身份，直接提取 Core 和 PreferencePane 的 Bom、PackageInfo、Payload、Scripts。打包完成后逐文件比对这两套组件和原始许可。组合包使用自己的安装界面，不继承上游外层安装器的公证。
+- 离线构建可将 `ntfs-3g-2026.9.28.tar.gz` 与官方 `macfuse-5.5.0.dmg` 放入 `.build/`，将 Release 中 `macFUSE-5.5.0-open-components.tar.gz` 解到 `.build/vendor/`。上游子项目版本和哈希见 [sources.sha256](../Packaging/Product/sources.sha256)。驱动需本机 macFUSE 头文件。
+- 不要以 root 构建。安装预览只调用 `installer -showChoicesXML`，不会安装测试包。
 
 ## 测试
 
 - `./Scripts/test.sh` 运行设备筛选测试、14 个挂载场景的隔离模拟、脚本语法与 plist 检查。模拟通过编译条件替换磁盘访问，不需要管理员权限。
 - 可选集成测试需要 `mkntfs` 和已正常工作的 macFUSE。可通过 `brew install gromgit/fuse/ntfs-3g-mac` 安装测试工具，然后执行 `./Scripts/test.sh --image`。它在临时目录创建 48 MiB 映像，两次挂载并比对中文文件的 1 MiB 内容，不以物理设备为测试目标。
-- 在独立测试机上检查拖放安装、系统授权、可移动卷权限、暂停与恢复、只读回退、访达打开和安全推出。更新前先推出硬盘，卸载后确认服务已从 launchd 移除。
+- `python3 Tests/Installer.py` 核验内核扩展、libfuse 和 MFMount 的签名，用解包后的 NTFS-3G 加载新版动态库并输出版本，检查服务脚本、安装路径、原许可、本机选择和八套模拟环境。测试通过临时副本改变检测路径，交给 macOS 安装器评估组件选择，不替换任何系统文件。
+- 在独立测试机上检查无 macFUSE 的首次安装、保留兼容版本、安装后打开助手、系统授权、可移动卷权限、暂停与恢复、只读回退、访达打开和安全推出。更新前先推出硬盘，卸载后确认服务已从 launchd 移除。
 
 ## 组件与权限
 
@@ -30,6 +37,7 @@ shasum -a 256 -c SHA256SUMS
 | `Sources/App.swift` | SwiftUI 窗口、容量显示、安装引导、普通用户控制操作 |
 | `Sources/Helper.swift` | 设备筛选、正常卸载、探测、挂载与失败回退 |
 | `Sources/Shared.swift` | 读取挂载表、设备身份和磁盘属性，使用参数数组执行工具 |
+| `Packaging/Product/` | 组合包入口、版本判断、安装前检查和中文说明 |
 | `Packaging/Install/` | 限制安装目标，校验并私有复制本机已安装的 macFUSE 库，启动服务 |
 | `Packaging/Remove/` | 卸载本项目的后台组件，保留独立安装的 macFUSE |
 | `/Library/LaunchDaemons/local.ntfs.auto.plist` | 系统启动项 |
@@ -40,11 +48,10 @@ shasum -a 256 -c SHA256SUMS
 
 ## 核验下载
 
-将 DMG 和 SHA256SUMS 存在同一目录，在该目录运行以下命令。
+将完整 PKG 和 SHA256SUMS 存在同一目录，在该目录运行以下命令。
 
 ```bash
-grep 'arm64.dmg$' SHA256SUMS | shasum -a 256 -c -
-hdiutil verify NTFS-Assistant-1.1.0-arm64.dmg
+grep 'arm64.pkg$' SHA256SUMS | shasum -a 256 -c -
 ```
 
-校验值用于检查文件完整性，不能替代 Apple 公证或开发者身份验证。请从项目的 GitHub Release 获取文件。
+轻量包将命令里的 `arm64.pkg` 换成 `arm64.dmg`。校验值用于检查文件完整性，不能替代 Apple 公证或开发者身份验证。请从项目的 GitHub Release 获取文件。

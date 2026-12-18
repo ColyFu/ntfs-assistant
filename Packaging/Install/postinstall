@@ -9,7 +9,8 @@ uid=$(/usr/bin/stat -f %u /dev/console)
 gid=$(/usr/bin/id -g "$uid")
 /usr/sbin/chown root:wheel "$base"
 /bin/chmod 755 "$base"
-# macFUSE is installed separately. Verify the private copy before loading it.
+# Verify the private copy after all payloads are installed and before loading it.
+[ -f /usr/local/lib/libfuse.2.dylib ] || exit 1
 tmp=$(/usr/bin/mktemp "$base/.fuse.XXXXXX")
 trap '/bin/rm -f "$tmp"' EXIT
 /bin/cat /usr/local/lib/libfuse.2.dylib > "$tmp"
@@ -27,3 +28,9 @@ if [ ! -e "$base/controls" ]; then /bin/mkdir "$base/controls"; fi
 /bin/launchctl bootstrap system "$plist"
 /bin/sleep 1
 /bin/launchctl print system/local.ntfs.auto >/dev/null
+# Open only the GUI after a combined installation. Never run the app as root.
+if [ -f "$(/usr/bin/dirname "$0")/includes-macfuse" ] &&
+   [ "$(/usr/bin/stat -f %u /dev/console)" = "$uid" ]; then
+    /bin/launchctl asuser "$uid" /usr/bin/sudo -n -H -u "#$uid" -- \
+        /usr/bin/open "/Applications/NTFS 助手.app" || echo "请从应用程序中打开 NTFS 助手。"
+fi

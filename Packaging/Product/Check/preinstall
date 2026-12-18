@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+set -eu
+[ "$3" = "/" ] && [ "$(/usr/bin/uname -m)" = arm64 ] || exit 1
+[ "$(/usr/bin/sw_vers -productVersion | /usr/bin/cut -d. -f1)" = 26 ] || exit 1
+[ "$(/usr/bin/stat -f %u /dev/console)" -ge 501 ] || exit 1
+[ ! -L "/Applications/NTFS 助手.app" ] || exit 1
+if /usr/bin/pgrep -f '^/Library/PrivilegedHelperTools/local\.ntfs\.auto/ntfs-3g' >/dev/null; then
+    echo "请先在访达中安全推出正在由助手挂载的 NTFS 硬盘。" >&2
+    exit 1
+fi
+# Never replace a newer macFUSE, even if the installation is incomplete.
+info=/Library/Filesystems/macfuse.fs/Contents/Info.plist
+lib=/usr/local/lib/libfuse.2.dylib
+ver=''
+if [ -f "$info" ]; then
+    ver=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$info")
+fi
+version_number() {
+    printf '%s\n' "$1" | /usr/bin/awk -F. '/^[0-9]+([.][0-9]+){0,2}$/ {print $1*1000000+$2*1000+$3; ok=1} END {if (!ok) exit 1}'
+}
+receipt=$(/usr/sbin/pkgutil --pkg-info io.macfuse.installer.components.core 2>/dev/null | /usr/bin/awk '/^version: / {print $2}')
+installed=$(version_number "${ver:-0}")
+recorded=$(version_number "${receipt:-0}")
+if [ "$recorded" -gt 5005000 ] && [ "$recorded" -ne "$installed" ]; then
+    echo "请先用 macFUSE 官方安装器修复更高版本。" >&2
+    exit 1
+fi
+if [ "$installed" -ge 5001001 ] &&
+   [ -f "$lib" ] && [ -d /Library/Filesystems/macfuse.fs/Contents/Extensions/26/macfuse.kext ]; then
+    /usr/bin/codesign --verify --strict -R='anchor apple generic and identifier "libfuse.2" and certificate leaf[subject.OU] = "3T5GSNBU6W"' "$lib"
+elif [ "$installed" -gt 5005000 ]; then
+    echo "请先修复已安装的更高版本 macFUSE。" >&2
+    exit 1
+elif /sbin/mount | /usr/bin/grep -Eq '[(](macfuse|osxfuse)(,|[)])'; then
+    echo "更新 macFUSE 前，请先卸载所有正在使用它的卷。" >&2
+    exit 1
+fi
